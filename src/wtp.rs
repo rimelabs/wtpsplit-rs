@@ -75,7 +75,12 @@ pub struct WtP {
 
 #[allow(deprecated)]
 impl WtP {
-    /// Create a new WtP instance from a model name or path
+    /// Create a new WtP instance from a model name or path using a crate-owned
+    /// process-global ONNX Runtime environment.
+    ///
+    /// `ort` permits only one environment per process, so this returns an error
+    /// if another environment has already been initialized. Hosts that manage a
+    /// shared environment must use [`WtP::new_with_env`].
     ///
     /// # Arguments
     /// * `model_name_or_path` - Either a model name (e.g., "wtp-bert-mini") or a local path

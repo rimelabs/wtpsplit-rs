@@ -68,7 +68,13 @@ pub struct SaT {
 }
 
 impl SaT {
-    /// Create a new SaT instance from a model name or path
+    /// Create a new SaT instance from a model name or path using a crate-owned
+    /// process-global ONNX Runtime environment.
+    ///
+    /// `ort` permits only one environment per process, so this returns an error
+    /// if another environment has already been initialized. Hosts that manage a
+    /// shared environment must use [`SaT::new_with_env`] or
+    /// [`SaT::from_dir_with_env`].
     ///
     /// # Arguments
     /// * `model_name_or_path` - Either a model name (e.g., "sat-3l-sm") or a local path
@@ -150,7 +156,9 @@ impl SaT {
         })
     }
 
-    /// Load from a local directory
+    /// Load from a local directory using a crate-owned process-global ONNX
+    /// Runtime environment. Hosts that manage a shared environment must use
+    /// [`SaT::from_dir_with_env`].
     pub fn from_dir(model_dir: &Path) -> Result<Self> {
         Self::new(model_dir.to_str().unwrap_or(""), None)
     }

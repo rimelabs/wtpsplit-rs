@@ -9,7 +9,7 @@ keywords = ["nlp", "sentence-segmentation", "tokenization", "onnx"]
 categories = ["text-processing", "science"]
 
 [dependencies]
-# ONNX Runtime (match rime's ort for compatibility)
+# ONNX Runtime (minimum API level; downstream workspaces unify api-* upward)
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "half", "load-dynamic", "api-18"] }
 
 # HuggingFace tokenizers (native Rust)

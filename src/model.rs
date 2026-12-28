@@ -3,6 +3,7 @@
 use half::f16;
 use ndarray::{Array2, Array3, ArrayView2, ArrayView3};
 use ort::environment::Environment;
+use ort::ep;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Value;
@@ -37,14 +38,20 @@ pub struct OnnxModel {
 }
 
 impl OnnxModel {
-    /// Load an ONNX model from a file using a process-global default ONNX Runtime environment
+    /// Load an ONNX model from a file using a crate-owned process-global ONNX Runtime environment.
+    ///
+    /// `ort` permits only one environment per process, so this returns an error if another
+    /// environment has already been created. Hosts that manage a shared environment must use
+    /// [`OnnxModel::new_with_env`].
     pub fn new(onnx_path: &Path, config: ModelConfig) -> Result<Self> {
         Self::new_with_env(onnx_path, config, default_environment()?)
     }
 
-    /// Load an ONNX model from a file using the provided ONNX Runtime environment
+    /// Load an ONNX model from a file using the provided ONNX Runtime environment.
     pub fn new_with_env(onnx_path: &Path, config: ModelConfig, env: &Environment) -> Result<Self> {
         let session = Session::builder(env)
+            .map_err(ort::Error::from)?
+            .with_execution_providers([ep::CPU::default().build()])
             .map_err(ort::Error::from)?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(ort::Error::from)?
