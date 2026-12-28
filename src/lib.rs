@@ -16,7 +16,7 @@
 //! ```no_run
 //! use wtpsplit::SaT;
 //!
-//! let sat = SaT::new("sat-3l-sm", None)?;
+//! let mut sat = SaT::new("sat-3l-sm", None)?;
 //! let sentences = sat.split("This is a test. Another sentence here.", None)?;
 //! for sentence in sentences {
 //!     println!("{}", sentence);
@@ -28,7 +28,9 @@ pub mod config;
 pub mod constants;
 pub mod error;
 pub mod extract;
+#[cfg(feature = "hub")]
 pub mod hub;
+pub mod hub_common;
 pub mod model;
 pub mod sat;
 pub mod utils;

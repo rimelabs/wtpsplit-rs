@@ -8,7 +8,9 @@ use tokenizers::Tokenizer;
 
 use crate::config::ModelConfig;
 use crate::extract::{extract_sat, logits_to_probs, ExtractConfig, Weighting};
-use crate::hub::{download_model, download_xlm_roberta_tokenizer, get_local_model_files, is_local_path, SAT_HUB_PREFIX};
+#[cfg(feature = "hub")]
+use crate::hub::{download_model, download_xlm_roberta_tokenizer};
+use crate::hub_common::{get_local_model_files, is_local_path, SAT_HUB_PREFIX};
 use crate::model::OnnxModel;
 use crate::utils::{indices_to_sentences, reinsert_space_probs, remove_spaces};
 use crate::Result;
@@ -66,7 +68,13 @@ pub struct SaT {
 }
 
 impl SaT {
-    /// Create a new SaT instance from a model name or path
+    /// Create a new SaT instance from a model name or path using a crate-owned
+    /// process-global ONNX Runtime environment.
+    ///
+    /// `ort` permits only one environment per process, so this returns an error
+    /// if another environment has already been initialized. Hosts that manage a
+    /// shared environment must use [`SaT::new_with_env`] or
+    /// [`SaT::from_dir_with_env`].
     ///
     /// # Arguments
     /// * `model_name_or_path` - Either a model name (e.g., "sat-3l-sm") or a local path
@@ -84,27 +92,61 @@ impl SaT {
     /// # Ok::<(), wtpsplit::Error>(())
     /// ```
     pub fn new(model_name_or_path: &str, hub_prefix: Option<&str>) -> Result<Self> {
-        let hub_prefix = hub_prefix.unwrap_or(SAT_HUB_PREFIX);
+        Self::new_with_env(
+            model_name_or_path,
+            hub_prefix,
+            crate::model::default_environment()?,
+        )
+    }
+
+    /// Create a new SaT instance from a model name or path using the provided
+    /// ONNX Runtime environment.
+    pub fn new_with_env(
+        model_name_or_path: &str,
+        hub_prefix: Option<&str>,
+        env: &ort::environment::Environment,
+    ) -> Result<Self> {
+        let _hub_prefix = hub_prefix.unwrap_or(SAT_HUB_PREFIX);
 
         // Get model files (download if necessary)
         let model_files = if is_local_path(model_name_or_path) {
             get_local_model_files(Path::new(model_name_or_path), true)?
         } else {
-            download_model(model_name_or_path, Some(hub_prefix), true)?
+            #[cfg(feature = "hub")]
+            {
+                download_model(model_name_or_path, Some(_hub_prefix), true)?
+            }
+            #[cfg(not(feature = "hub"))]
+            {
+                return Err(crate::Error::ModelNotFound(format!(
+                    "Model path '{}' is not a local directory and the 'hub' feature is disabled",
+                    model_name_or_path
+                )));
+            }
         };
 
         // Load config
         let config = ModelConfig::from_file(&model_files.config_path)?;
 
         // Load ONNX model
-        let model = OnnxModel::new(&model_files.onnx_path, config)?;
+        let model = OnnxModel::new_with_env(&model_files.onnx_path, config, env)?;
 
-        // Load tokenizer (use provided one or download XLM-RoBERTa)
+        // Load tokenizer (use provided one or error without hub)
         let tokenizer = if let Some(tokenizer_path) = model_files.tokenizer_path {
             Tokenizer::from_file(&tokenizer_path)?
         } else {
-            let tokenizer_path = download_xlm_roberta_tokenizer()?;
-            Tokenizer::from_file(&tokenizer_path)?
+            #[cfg(feature = "hub")]
+            {
+                let tokenizer_path = download_xlm_roberta_tokenizer()?;
+                Tokenizer::from_file(&tokenizer_path)?
+            }
+            #[cfg(not(feature = "hub"))]
+            {
+                return Err(crate::Error::ModelNotFound(
+                    "No tokenizer.json found in model directory and the 'hub' feature is disabled"
+                        .to_string(),
+                ));
+            }
         };
 
         Ok(Self {
@@ -114,9 +156,19 @@ impl SaT {
         })
     }
 
-    /// Load from a local directory
+    /// Load from a local directory using a crate-owned process-global ONNX
+    /// Runtime environment. Hosts that manage a shared environment must use
+    /// [`SaT::from_dir_with_env`].
     pub fn from_dir(model_dir: &Path) -> Result<Self> {
         Self::new(model_dir.to_str().unwrap_or(""), None)
+    }
+
+    /// Load from a local directory using the provided ONNX Runtime environment
+    pub fn from_dir_with_env(
+        model_dir: &Path,
+        env: &ort::environment::Environment,
+    ) -> Result<Self> {
+        Self::new_with_env(model_dir.to_str().unwrap_or(""), None, env)
     }
 
     /// Get the default threshold based on model name
@@ -187,7 +239,12 @@ impl SaT {
                 offset_mappings: None,
             }
         } else {
-            extract_sat(&non_empty_texts, &mut self.model, &self.tokenizer, &extract_config)?
+            extract_sat(
+                &non_empty_texts,
+                &mut self.model,
+                &self.tokenizer,
+                &extract_config,
+            )?
         };
 
         // Convert logits to probabilities
@@ -230,7 +287,7 @@ impl SaT {
     /// ```no_run
     /// use wtpsplit::SaT;
     ///
-    /// let sat = SaT::new("sat-3l-sm", None)?;
+    /// let mut sat = SaT::new("sat-3l-sm", None)?;
     /// let sentences = sat.split("Hello world. This is a test.", None)?;
     /// assert_eq!(sentences.len(), 2);
     /// # Ok::<(), wtpsplit::Error>(())
@@ -248,7 +305,9 @@ impl SaT {
         options: Option<&SaTOptions>,
     ) -> Result<Vec<Vec<String>>> {
         let options = options.cloned().unwrap_or_default();
-        let threshold = options.threshold.unwrap_or_else(|| self.get_default_threshold());
+        let threshold = options
+            .threshold
+            .unwrap_or_else(|| self.get_default_threshold());
 
         let all_probs = self.predict_proba_batch(texts, Some(&options))?;
 
@@ -296,7 +355,9 @@ impl SaT {
         options.do_paragraph_segmentation = true;
 
         let probs = self.predict_proba(text, Some(&options))?;
-        let threshold = options.threshold.unwrap_or_else(|| self.get_default_threshold());
+        let threshold = options
+            .threshold
+            .unwrap_or_else(|| self.get_default_threshold());
 
         // First split into paragraphs using paragraph threshold
         let para_indices: Vec<usize> = probs
@@ -323,7 +384,8 @@ impl SaT {
                 .map(|(i, _)| i)
                 .collect();
 
-            let sentences = indices_to_sentences(&paragraph, &sent_indices, options.strip_whitespace);
+            let sentences =
+                indices_to_sentences(&paragraph, &sent_indices, options.strip_whitespace);
             result.push(sentences);
 
             offset += para_len;
