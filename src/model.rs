@@ -2,14 +2,33 @@
 
 use half::f16;
 use ndarray::{Array2, Array3, ArrayView2, ArrayView3};
+use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Value;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use crate::config::ModelConfig;
 use crate::error::Error;
 use crate::Result;
+
+static DEFAULT_ENV: OnceLock<Environment> = OnceLock::new();
+static DEFAULT_ENV_INIT: Mutex<()> = Mutex::new(());
+
+pub(crate) fn default_environment() -> Result<&'static Environment> {
+    if let Some(env) = DEFAULT_ENV.get() {
+        return Ok(env);
+    }
+    let _guard = DEFAULT_ENV_INIT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(env) = DEFAULT_ENV.get() {
+        return Ok(env);
+    }
+    let env = ort::init().build()?;
+    Ok(DEFAULT_ENV.get_or_init(|| env))
+}
 
 /// ONNX model wrapper that handles both SaT and WtP models
 pub struct OnnxModel {
@@ -18,9 +37,14 @@ pub struct OnnxModel {
 }
 
 impl OnnxModel {
-    /// Load an ONNX model from a file
+    /// Load an ONNX model from a file using a process-global default ONNX Runtime environment
     pub fn new(onnx_path: &Path, config: ModelConfig) -> Result<Self> {
-        let session = Session::builder()
+        Self::new_with_env(onnx_path, config, default_environment()?)
+    }
+
+    /// Load an ONNX model from a file using the provided ONNX Runtime environment
+    pub fn new_with_env(onnx_path: &Path, config: ModelConfig, env: &Environment) -> Result<Self> {
+        let session = Session::builder(env)
             .map_err(ort::Error::from)?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(ort::Error::from)?
@@ -43,10 +67,12 @@ impl OnnxModel {
         input_ids: ArrayView2<'_, i64>,
         attention_mask: ArrayView2<'_, f32>,
     ) -> Result<Array3<f32>> {
-        // Create input_ids tensor (shape, data) for ort 2.0.0-rc.11 compatibility
         let shape_ids = [input_ids.dim().0, input_ids.dim().1];
-        let data_ids: Box<[i64]> =
-            input_ids.iter().copied().collect::<Vec<_>>().into_boxed_slice();
+        let data_ids: Box<[i64]> = input_ids
+            .iter()
+            .copied()
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
         let input_ids_value = Value::from_array((shape_ids, data_ids))?;
 
         // Convert attention mask to f16
@@ -76,7 +102,11 @@ impl OnnxModel {
 
         // Convert to owned Array3
         let logits_array = Array3::from_shape_vec(
-            (out_shape[0] as usize, out_shape[1] as usize, out_shape[2] as usize),
+            (
+                out_shape[0] as usize,
+                out_shape[1] as usize,
+                out_shape[2] as usize,
+            ),
             data_f32,
         )
         .map_err(|e| Error::Inference(format!("Failed to reshape logits: {}", e)))?;
@@ -97,11 +127,13 @@ impl OnnxModel {
         hashed_ids: ArrayView3<'_, i64>,
         attention_mask: ArrayView2<'_, f32>,
     ) -> Result<Array3<f32>> {
-        // Create hashed_ids tensor (shape, data) for ort 2.0.0-rc.11 compatibility
         let dim = hashed_ids.dim();
         let shape_ids = [dim.0, dim.1, dim.2];
-        let data_ids: Box<[i64]> =
-            hashed_ids.iter().copied().collect::<Vec<_>>().into_boxed_slice();
+        let data_ids: Box<[i64]> = hashed_ids
+            .iter()
+            .copied()
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
         let hashed_ids_value = Value::from_array((shape_ids, data_ids))?;
 
         // Convert attention mask to f16
@@ -131,7 +163,11 @@ impl OnnxModel {
 
         // Convert to owned Array3
         let logits_array = Array3::from_shape_vec(
-            (out_shape[0] as usize, out_shape[1] as usize, out_shape[2] as usize),
+            (
+                out_shape[0] as usize,
+                out_shape[1] as usize,
+                out_shape[2] as usize,
+            ),
             data_f32,
         )
         .map_err(|e| Error::Inference(format!("Failed to reshape logits: {}", e)))?;

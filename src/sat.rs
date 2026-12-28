@@ -86,6 +86,20 @@ impl SaT {
     /// # Ok::<(), wtpsplit::Error>(())
     /// ```
     pub fn new(model_name_or_path: &str, hub_prefix: Option<&str>) -> Result<Self> {
+        Self::new_with_env(
+            model_name_or_path,
+            hub_prefix,
+            crate::model::default_environment()?,
+        )
+    }
+
+    /// Create a new SaT instance from a model name or path using the provided
+    /// ONNX Runtime environment.
+    pub fn new_with_env(
+        model_name_or_path: &str,
+        hub_prefix: Option<&str>,
+        env: &ort::environment::Environment,
+    ) -> Result<Self> {
         let _hub_prefix = hub_prefix.unwrap_or(SAT_HUB_PREFIX);
 
         // Get model files (download if necessary)
@@ -109,7 +123,7 @@ impl SaT {
         let config = ModelConfig::from_file(&model_files.config_path)?;
 
         // Load ONNX model
-        let model = OnnxModel::new(&model_files.onnx_path, config)?;
+        let model = OnnxModel::new_with_env(&model_files.onnx_path, config, env)?;
 
         // Load tokenizer (use provided one or error without hub)
         let tokenizer = if let Some(tokenizer_path) = model_files.tokenizer_path {
@@ -123,7 +137,8 @@ impl SaT {
             #[cfg(not(feature = "hub"))]
             {
                 return Err(crate::Error::ModelNotFound(
-                    "No tokenizer.json found in model directory and the 'hub' feature is disabled".to_string()
+                    "No tokenizer.json found in model directory and the 'hub' feature is disabled"
+                        .to_string(),
                 ));
             }
         };
@@ -138,6 +153,14 @@ impl SaT {
     /// Load from a local directory
     pub fn from_dir(model_dir: &Path) -> Result<Self> {
         Self::new(model_dir.to_str().unwrap_or(""), None)
+    }
+
+    /// Load from a local directory using the provided ONNX Runtime environment
+    pub fn from_dir_with_env(
+        model_dir: &Path,
+        env: &ort::environment::Environment,
+    ) -> Result<Self> {
+        Self::new_with_env(model_dir.to_str().unwrap_or(""), None, env)
     }
 
     /// Get the default threshold based on model name
@@ -208,7 +231,12 @@ impl SaT {
                 offset_mappings: None,
             }
         } else {
-            extract_sat(&non_empty_texts, &mut self.model, &self.tokenizer, &extract_config)?
+            extract_sat(
+                &non_empty_texts,
+                &mut self.model,
+                &self.tokenizer,
+                &extract_config,
+            )?
         };
 
         // Convert logits to probabilities
@@ -251,7 +279,7 @@ impl SaT {
     /// ```no_run
     /// use wtpsplit::SaT;
     ///
-    /// let sat = SaT::new("sat-3l-sm", None)?;
+    /// let mut sat = SaT::new("sat-3l-sm", None)?;
     /// let sentences = sat.split("Hello world. This is a test.", None)?;
     /// assert_eq!(sentences.len(), 2);
     /// # Ok::<(), wtpsplit::Error>(())
@@ -269,7 +297,9 @@ impl SaT {
         options: Option<&SaTOptions>,
     ) -> Result<Vec<Vec<String>>> {
         let options = options.cloned().unwrap_or_default();
-        let threshold = options.threshold.unwrap_or_else(|| self.get_default_threshold());
+        let threshold = options
+            .threshold
+            .unwrap_or_else(|| self.get_default_threshold());
 
         let all_probs = self.predict_proba_batch(texts, Some(&options))?;
 
@@ -317,7 +347,9 @@ impl SaT {
         options.do_paragraph_segmentation = true;
 
         let probs = self.predict_proba(text, Some(&options))?;
-        let threshold = options.threshold.unwrap_or_else(|| self.get_default_threshold());
+        let threshold = options
+            .threshold
+            .unwrap_or_else(|| self.get_default_threshold());
 
         // First split into paragraphs using paragraph threshold
         let para_indices: Vec<usize> = probs
@@ -344,7 +376,8 @@ impl SaT {
                 .map(|(i, _)| i)
                 .collect();
 
-            let sentences = indices_to_sentences(&paragraph, &sent_indices, options.strip_whitespace);
+            let sentences =
+                indices_to_sentences(&paragraph, &sent_indices, options.strip_whitespace);
             result.push(sentences);
 
             offset += para_len;

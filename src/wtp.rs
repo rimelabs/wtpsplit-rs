@@ -84,6 +84,20 @@ impl WtP {
     /// # Note
     /// WtP models are deprecated. Consider using SaT models instead.
     pub fn new(model_name_or_path: &str, hub_prefix: Option<&str>) -> Result<Self> {
+        Self::new_with_env(
+            model_name_or_path,
+            hub_prefix,
+            crate::model::default_environment()?,
+        )
+    }
+
+    /// Create a new WtP instance from a model name or path using the provided
+    /// ONNX Runtime environment.
+    pub fn new_with_env(
+        model_name_or_path: &str,
+        hub_prefix: Option<&str>,
+        env: &ort::environment::Environment,
+    ) -> Result<Self> {
         log::warn!(
             "WtP models are deprecated. Consider using SaT models for better performance and efficiency."
         );
@@ -111,7 +125,7 @@ impl WtP {
         let config = ModelConfig::from_file(&model_files.config_path)?;
 
         // Load ONNX model
-        let model = OnnxModel::new(&model_files.onnx_path, config)?;
+        let model = OnnxModel::new_with_env(&model_files.onnx_path, config, env)?;
 
         Ok(Self {
             model,
@@ -222,7 +236,9 @@ impl WtP {
         options: Option<&WtPOptions>,
     ) -> Result<Vec<Vec<String>>> {
         let options = options.cloned().unwrap_or_default();
-        let threshold = options.threshold.unwrap_or_else(|| self.get_default_threshold());
+        let threshold = options
+            .threshold
+            .unwrap_or_else(|| self.get_default_threshold());
 
         let all_probs = self.predict_proba_batch(texts, Some(&options))?;
 
