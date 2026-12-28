@@ -51,7 +51,7 @@ impl OnnxModel {
     pub fn new_with_env(onnx_path: &Path, config: ModelConfig, env: &Environment) -> Result<Self> {
         let session = Session::builder(env)
             .map_err(ort::Error::from)?
-            .with_execution_providers([ep::CPU::default().build()])
+            .with_execution_providers([ep::CPU::default().with_arena_allocator(true).build()])
             .map_err(ort::Error::from)?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(ort::Error::from)?
